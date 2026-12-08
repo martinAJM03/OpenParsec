@@ -18,6 +18,7 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 	var gamePadController: GamepadController!
 	var touchController: TouchController!
 	var u: UIImageView?
+	var externalPlaceholder: UIView?
 	var lastImg: CGImage?
     var lastMouseX: Int32 = -1
     var lastMouseY: Int32 = -1
@@ -139,6 +140,10 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 		fatalError("init(coder:) has not been implemented")
 	}
 
+	deinit {
+		ExternalDisplayManager.shared.streamControllerDidDisappear(self)
+	}
+
 	func computeRenderScale() -> CGFloat {
 		let nativeScale = displayScale
 		guard scrollView.zoomScale > 1.01 else { return nativeScale }
@@ -153,6 +158,8 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 	}
 
 	func updateRenderScale() {
+		// An external display sets its own density; the phone's density must not override it.
+		guard !isOnExternalDisplay else { return }
 		let target = computeRenderScale()
 		if abs(target - appliedRenderScale) > 0.01 {
 			appliedRenderScale = target
@@ -183,7 +190,8 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
         lastCursorHidden = currentHidden
 
 		if currentImg != nil && !currentHidden {
-			u?.isHidden = false
+			// The phone shows no picture while the TV has it, so no cursor there either.
+			u?.isHidden = externalDisplaySize != nil
 			if lastImg != currentImg {
 				u!.image = UIImage(cgImage: currentImg!)
 				lastImg = currentImg!
@@ -354,6 +362,8 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 			object: nil
 		)
 
+		ExternalDisplayManager.shared.streamController = self
+		ExternalDisplayManager.shared.refresh()
 	}
 
 	override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -380,11 +390,16 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 		lastLaidOutWidth = size.width
 		lastLaidOutHeight = size.height
 		lastDisplayScale = scale
-		glkView.updateSize(width: size.width, height: size.height)
 		contentView.frame = CGRect(origin: .zero, size: size)
 		scrollView.contentSize = size
-		updateRenderScale()
-		CParsec.setFrame(size.width, size.height, scale)
+		if let tv = externalDisplaySize {
+			// The picture lives on the TV, whose own layout drives its size and aspect.
+			CParsec.setFrame(tv.width, tv.height, max(1, glkView.renderView.contentScaleFactor))
+		} else {
+			glkView.updateSize(width: size.width, height: size.height)
+			updateRenderScale()
+			CParsec.setFrame(size.width, size.height, scale)
+		}
 		positionCursorOverlay()
 		clearToolbarModifiers(sendToHost: true)
 		keyboardAccessoriesView = nil
@@ -415,6 +430,7 @@ class ParsecViewController: UIViewController, UIScrollViewDelegate, ParsecTouchI
 		UIApplication.shared.isIdleTimerDisabled = false
 		flushAllTouches()
 		ClipboardSync.shared.stop()
+		ExternalDisplayManager.shared.streamControllerDidDisappear(self)
 		if let parent = parent {
 			parent.setChildForHomeIndicatorAutoHidden(nil)
 			parent.setChildViewControllerForPointerLock(nil)
@@ -853,7 +869,7 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 		lastTapTime = nil
 		if SettingsHandler.cursorMode == .direct {
 			if let t = activeTouches.first {
-				cursorContentPos = clampToContent(contentView.convert(t.location(in: view), from: view))
+				cursorContentPos = clampToContent(clientPoint(t.location(in: view)))
 				CParsec.sendMousePosition(Int32(cursorContentPos.x), Int32(cursorContentPos.y))
 				positionCursorOverlay()
 			}
@@ -916,7 +932,7 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 		}
 
 		if SettingsHandler.cursorMode == .direct {
-			cursorContentPos = clampToContent(contentView.convert(loc, from: view))
+			cursorContentPos = clampToContent(clientPoint(loc))
 		} else {
 			// Relative finger movement, predicted locally; sensitivity scales down with zoom so the
 			// cursor tracks the visible finger.
@@ -958,7 +974,8 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 			let midDelta = hypot(d.midpoint.x - startTwoFingerMidpoint.x, d.midpoint.y - startTwoFingerMidpoint.y)
 			let deadZone: CGFloat = 12.0
 			if distDelta > deadZone || midDelta > deadZone {
-				twoFingerMode = (distDelta > midDelta && zoomEnabled) ? .zoom : .scroll
+				// Zoom belongs to the phone picture; with the picture on the TV, pinch scrolls.
+				twoFingerMode = (distDelta > midDelta && zoomEnabled && externalDisplaySize == nil) ? .zoom : .scroll
 				twoFingerDidMove = true
 			}
 		}
@@ -1133,15 +1150,33 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 		onPointerNotCaptured?()
 	}
 
+	private var streamPointSize: CGSize { externalDisplaySize ?? view.bounds.size }
+
 	private func clampToContent(_ p: CGPoint) -> CGPoint {
-		let w = view.bounds.width
-		let h = view.bounds.height
-		return CGPoint(x: min(max(0, p.x), w), y: min(max(0, p.y), h))
+		let size = streamPointSize
+		return CGPoint(x: min(max(0, p.x), size.width), y: min(max(0, p.y), size.height))
+	}
+
+	// Maps a touch on the phone to the stream's coordinate space. While the TV has the
+	// picture the phone's whole surface stands in for it, letterboxed to the TV's aspect.
+	private func clientPoint(_ point: CGPoint) -> CGPoint {
+		guard let target = externalDisplaySize else { return contentView.convert(point, from: view) }
+		let screen = view.bounds.size
+		guard target.width > 0, target.height > 0, screen.width > 0, screen.height > 0 else { return point }
+		let scale = min(screen.width / target.width, screen.height / target.height)
+		guard scale > 0 else { return point }
+		let insetX = (screen.width - target.width * scale) / 2
+		let insetY = (screen.height - target.height * scale) / 2
+		return CGPoint(x: (point.x - insetX) / scale, y: (point.y - insetY) / scale)
 	}
 
 	// Places the cursor overlay at the cursor's content position projected into screen space,
 	// drawn at full Cursor Scale (no zoom division) so it stays crisp and constant-sized.
 	func positionCursorOverlay() {
+		guard externalDisplaySize == nil else {
+			u?.isHidden = true
+			return
+		}
 		guard let u = u else { return }
 		let zoom = scrollView.zoomScale
 		let off = scrollView.contentOffset
@@ -1155,12 +1190,137 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 		u.frame = CGRect(x: screenX - hotX, y: screenY - hotY, width: w, height: h)
 	}
 
+	// MARK: - External display (AirPlay / TV)
+
+	/// True while the stream picture is hosted by an external display instead of this phone.
+	var isOnExternalDisplay: Bool {
+		guard isViewLoaded, let host = glkView?.renderView.superview else { return false }
+		return host !== contentView
+	}
+
+	/// Size of the TV picture in its own points; nil when the picture is on the phone.
+	var externalDisplaySize: CGSize? {
+		guard isOnExternalDisplay, let host = glkView.renderView.superview else { return nil }
+		return host.bounds.size
+	}
+
+	/// Size and density the stream is drawn at, used for the requested client resolution.
+	var streamGeometry: (width: CGFloat, height: CGFloat, scale: CGFloat) {
+		if let size = externalDisplaySize {
+			return (size.width, size.height, max(1, glkView.renderView.contentScaleFactor))
+		}
+		return (view.bounds.width, view.bounds.height, displayScale)
+	}
+
+	/// Hands the picture to the TV; the phone keeps the touch, keyboard and menu controls.
+	func showOnExternalDisplay(in host: UIView, size: CGSize, scale: CGFloat) {
+		guard isViewLoaded, let renderView = glkView?.renderView else { return }
+		guard size.width > 0, size.height > 0 else { return }
+		if renderView.superview === host {
+			applyExternalFrame(size: size, scale: scale)
+			return
+		}
+		flushAllTouches()
+		scrollView.setZoomScale(1, animated: false)
+		scrollView.contentOffset = .zero
+		renderView.removeFromSuperview()
+		renderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+		renderView.contentScaleFactor = max(1, scale)
+		renderView.frame = CGRect(origin: .zero, size: size)
+		host.addSubview(renderView)
+		applyExternalFrame(size: size, scale: scale)
+		u?.isHidden = true
+		showExternalPlaceholder()
+		appNote("[airplay] picture on external display \(Int(size.width))x\(Int(size.height))")
+	}
+
+	/// Brings the picture back to the phone's stream view.
+	func showOnDevice() {
+		guard isViewLoaded, let renderView = glkView?.renderView, let contentView = contentView else { return }
+		guard renderView.superview !== contentView else {
+			hideExternalPlaceholder()
+			return
+		}
+		renderView.removeFromSuperview()
+		renderView.autoresizingMask = []
+		renderView.contentScaleFactor = displayScale
+		let size = view.bounds.size
+		renderView.frame = CGRect(origin: .zero, size: size)
+		contentView.addSubview(renderView)
+		glkView.updateSize(width: size.width, height: size.height)
+		CParsec.setFrame(size.width, size.height, displayScale)
+		hideExternalPlaceholder()
+		updateRenderScale()
+		positionCursorOverlay()
+		appNote("[airplay] picture back on the phone")
+	}
+
+	private func applyExternalFrame(size: CGSize, scale: CGFloat) {
+		glkView.updateSize(width: size.width, height: size.height)
+		CParsec.setFrame(size.width, size.height, max(1, scale))
+	}
+
+	private func showExternalPlaceholder() {
+		let box: UIView
+		if let existing = externalPlaceholder {
+			box = existing
+		} else {
+			let container = UIView()
+			container.backgroundColor = .clear
+			container.isUserInteractionEnabled = false
+			container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+			let icon = UIImageView(image: UIImage(systemName: "airplayvideo"))
+			icon.tintColor = .white
+			icon.contentMode = .scaleAspectFit
+			icon.translatesAutoresizingMaskIntoConstraints = false
+			icon.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+			let title = UILabel()
+			title.text = "Playing on the TV"
+			title.textColor = .white
+			title.font = .systemFont(ofSize: 17, weight: .semibold)
+			title.textAlignment = .center
+
+			let subtitle = UILabel()
+			subtitle.text = "The computer screen is on the AirPlay display. This phone is the touchpad."
+			subtitle.textColor = UIColor.white.withAlphaComponent(0.6)
+			subtitle.font = .systemFont(ofSize: 13)
+			subtitle.textAlignment = .center
+			subtitle.numberOfLines = 0
+
+			let stack = UIStackView(arrangedSubviews: [icon, title, subtitle])
+			stack.axis = .vertical
+			stack.spacing = 10
+			stack.alignment = .center
+			stack.translatesAutoresizingMaskIntoConstraints = false
+			container.addSubview(stack)
+			NSLayoutConstraint.activate([
+				stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+				stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+				stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
+				stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
+			])
+			externalPlaceholder = container
+			box = container
+		}
+		box.frame = view.bounds
+		if box.superview == nil {
+			view.insertSubview(box, at: 0)
+		}
+		box.isHidden = false
+	}
+
+	private func hideExternalPlaceholder() {
+		externalPlaceholder?.isHidden = true
+	}
+
 	@objc func handleSingleFingerTap(_ gestureRecognizer: UITapGestureRecognizer) {
 		// Only click if the finger stayed put; a moved finger was a cursor nudge, not a tap.
 		if cursorDidMoveThisTouch || suppressSingleFingerTap || clickHoldActive { return }
 		if SettingsHandler.cursorMode == .direct { return }
 		let location = gestureRecognizer.location(in: gestureRecognizer.view)
-		let adjustedLocation = contentView.convert(location, from: view)
+		let adjustedLocation = clientPoint(location)
 		touchController.onTap(typeOfTap: 1, location: adjustedLocation)
 		lastTapTime = CACurrentMediaTime()
 		lastTapScreen = gestureRecognizer.location(in: view)
@@ -1183,7 +1343,7 @@ extension ParsecViewController: UIGestureRecognizerDelegate {
 			location = gestureRecognizer.location(in: gestureRecognizer.view)
 		}
 
-		let adjustedLocation = contentView.convert(location, from: view)
+		let adjustedLocation = clientPoint(location)
 		touchController.onTap(typeOfTap: 3, location: adjustedLocation)
 	}
 

@@ -254,7 +254,8 @@ struct ParsecStatusBar: View {
 				ParsecView.getHostUserData()
 				// SDK forgets stream dims on reconnect, re-send them so the frame fills not corners
 				if let vc = parsecViewController {
-					CParsec.setFrame(vc.view.bounds.width, vc.view.bounds.height, UIScreen.main.scale)
+					let geometry = vc.streamGeometry
+					CParsec.setFrame(geometry.width, geometry.height, geometry.scale)
 				}
 			}
 			if CParsec.runningRenderer != .metal || CACurrentMediaTime() - liveSince! > 6 {
@@ -746,9 +747,9 @@ struct ParsecView: View {
 
 		DataManager.model.constantFps = SettingsHandler.constantFps
 
-		let screenSize: CGSize = self.parsecViewController.view.frame.size
-		let scaleFactor = UIScreen.main.nativeScale
-		ParsecResolution.updateClientResolution(width: Int(screenSize.width * scaleFactor), height: Int(screenSize.height * scaleFactor))
+		// Ask the host for the TV's resolution while the picture is on an AirPlay display.
+		let geometry = parsecViewController.streamGeometry
+		ParsecResolution.updateClientResolution(width: Int(geometry.width * geometry.scale), height: Int(geometry.height * geometry.scale))
 
 		ParsecView.getHostUserData()
 

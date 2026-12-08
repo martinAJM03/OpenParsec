@@ -693,7 +693,11 @@ struct MainView: View {
 			return
 		}
 
-		if let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
+		if let tv = ExternalDisplayManager.shared.displaySize {
+			// Sending to a TV: the host should encode for the TV, not the phone.
+			let scale = ExternalDisplayManager.shared.displayScale
+			ParsecResolution.updateClientResolution(width: Int(tv.width * scale), height: Int(tv.height * scale))
+		} else if let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
 			let scale = window.screen.nativeScale
 			ParsecResolution.updateClientResolution(width: Int(window.bounds.width * scale), height: Int(window.bounds.height * scale))
 		} else {

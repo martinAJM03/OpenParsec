@@ -1,0 +1,146 @@
+import UIKit
+
+/// Puts the Parsec picture on the TV when the device sends to an AirPlay display
+/// (a Roku TV, an Apple TV, anything that offers a separate AirPlay screen).
+///
+/// iOS mirrors the phone screen, notch and Dynamic Island included, unless the app
+/// claims the `windowExternalDisplayNonInteractive` scene role and fills it with its
+/// own window. This class keeps track of that window and moves the stream's render
+/// view into it, so the computer screen reaches the TV untouched while the phone keeps
+/// the touch, keyboard and menu controls.
+final class ExternalDisplayManager {
+	static let shared = ExternalDisplayManager()
+
+	/// The stream view controller whose picture belongs on the TV. Weak: the stream
+	/// screen owns it and the manager only follows it.
+	weak var streamController: ParsecViewController?
+
+	private(set) var window: UIWindow?
+	private(set) var displaySize: CGSize?
+	private(set) var displayScale: CGFloat = 1
+
+	var isActive: Bool { window != nil }
+
+	private init() {}
+
+	func sceneDidConnect(_ windowScene: UIWindowScene) {
+		let root = ExternalDisplayViewController()
+		let window = UIWindow(windowScene: windowScene)
+		window.rootViewController = root
+		window.backgroundColor = .black
+		// Never take key status away from the phone's window.
+		window.isHidden = false
+		self.window = window
+		self.displaySize = windowScene.screen.bounds.size
+		self.displayScale = max(1, windowScene.screen.nativeScale)
+		appNote("[airplay] connected \(Int(displaySize?.width ?? 0))x\(Int(displaySize?.height ?? 0))")
+		placeStream()
+	}
+
+	func sceneDidDisconnect(_ windowScene: UIWindowScene) {
+		guard window?.windowScene === windowScene else { return }
+		streamController?.showOnDevice()
+		window?.isHidden = true
+		window = nil
+		displaySize = nil
+		displayScale = 1
+		appNote("[airplay] disconnected")
+	}
+
+	/// Re-evaluates where the picture should live, e.g. when the stream starts or ends.
+	func refresh() {
+		placeStream()
+	}
+
+	func streamControllerDidDisappear(_ controller: ParsecViewController) {
+		guard streamController === controller else { return }
+		controller.showOnDevice()
+		streamController = nil
+		rootController?.setStreaming(false)
+	}
+
+	private var rootController: ExternalDisplayViewController? {
+		return window?.rootViewController as? ExternalDisplayViewController
+	}
+
+	private func placeStream() {
+		guard let root = rootController, let size = displaySize else {
+			streamController?.showOnDevice()
+			return
+		}
+		guard let controller = streamController else {
+			root.setStreaming(false)
+			return
+		}
+		controller.showOnExternalDisplay(in: root.view, size: size, scale: displayScale)
+		root.setStreaming(true)
+	}
+}
+
+/// Black, full screen host for the stream render view on the TV.
+final class ExternalDisplayViewController: UIViewController {
+	private let idleView = UIView()
+
+	override func viewDidLoad() {
+		super.viewDidLoad()
+		view.backgroundColor = .black
+
+		// The TV shows this until a stream gives it a picture.
+		idleView.isUserInteractionEnabled = false
+		idleView.translatesAutoresizingMaskIntoConstraints = false
+
+		let icon = UIImageView(image: UIImage(named: "IconTransparent") ?? UIImage(systemName: "airplayvideo"))
+		icon.tintColor = .white
+		icon.contentMode = .scaleAspectFit
+		icon.translatesAutoresizingMaskIntoConstraints = false
+		icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
+
+		let title = UILabel()
+		title.text = "OpenParsec"
+		title.textColor = .white
+		title.font = .systemFont(ofSize: 28, weight: .semibold)
+		title.textAlignment = .center
+
+		let subtitle = UILabel()
+		subtitle.text = "Start a stream on your phone and it will play here."
+		subtitle.textColor = UIColor.white.withAlphaComponent(0.6)
+		subtitle.font = .systemFont(ofSize: 16)
+		subtitle.textAlignment = .center
+		subtitle.numberOfLines = 0
+
+		let stack = UIStackView(arrangedSubviews: [icon, title, subtitle])
+		stack.axis = .vertical
+		stack.spacing = 16
+		stack.alignment = .center
+		stack.translatesAutoresizingMaskIntoConstraints = false
+		idleView.addSubview(stack)
+		view.addSubview(idleView)
+		NSLayoutConstraint.activate([
+			idleView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+			idleView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+			idleView.topAnchor.constraint(equalTo: view.topAnchor),
+			idleView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+			stack.centerXAnchor.constraint(equalTo: idleView.centerXAnchor),
+			stack.centerYAnchor.constraint(equalTo: idleView.centerYAnchor),
+			stack.leadingAnchor.constraint(greaterThanOrEqualTo: idleView.leadingAnchor, constant: 48),
+			stack.trailingAnchor.constraint(lessThanOrEqualTo: idleView.trailingAnchor, constant: -48),
+		])
+	}
+
+	func setStreaming(_ streaming: Bool) {
+		idleView.isHidden = streaming
+	}
+}
+
+/// Scene delegate for the external display session role.
+final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
+	func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+		guard let windowScene = scene as? UIWindowScene else { return }
+		ExternalDisplayManager.shared.sceneDidConnect(windowScene)
+	}
+
+	func sceneDidDisconnect(_ scene: UIScene) {
+		guard let windowScene = scene as? UIWindowScene else { return }
+		ExternalDisplayManager.shared.sceneDidDisconnect(windowScene)
+	}
+}
