@@ -24,6 +24,13 @@ final class ExternalDisplayManager {
 	private init() {}
 
 	func sceneDidConnect(_ windowScene: UIWindowScene) {
+		// Called again on foreground and activation; only build the window once.
+		if window?.windowScene === windowScene {
+			displaySize = windowScene.screen.bounds.size
+			displayScale = max(1, windowScene.screen.nativeScale)
+			placeStream()
+			return
+		}
 		let root = ExternalDisplayViewController()
 		let window = UIWindow(windowScene: windowScene)
 		window.rootViewController = root
@@ -35,10 +42,27 @@ final class ExternalDisplayManager {
 		self.displayScale = max(1, windowScene.screen.nativeScale)
 		appNote("[airplay] connected \(Int(displaySize?.width ?? 0))x\(Int(displaySize?.height ?? 0))")
 		placeStream()
+		NotificationCenter.default.addObserver(self,
+											 selector: #selector(sceneDidActivate(_:)),
+											 name: UIScene.didActivateNotification,
+											 object: windowScene)
+		// The TV reports its final size a moment after the scene connects.
+		scheduleRefresh()
+	}
+
+	@objc private func sceneDidActivate(_ note: Notification) {
+		guard let scene = note.object as? UIWindowScene, scene === window?.windowScene else { return }
+		placeStream()
+		scheduleRefresh()
+	}
+
+	private func scheduleRefresh() {
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.placeStream() }
 	}
 
 	func sceneDidDisconnect(_ windowScene: UIWindowScene) {
 		guard window?.windowScene === windowScene else { return }
+		NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: windowScene)
 		streamController?.showOnDevice()
 		window?.isHidden = true
 		window = nil
@@ -135,6 +159,17 @@ final class ExternalDisplayViewController: UIViewController {
 /// Scene delegate for the external display session role.
 final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
 	func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+		guard let windowScene = scene as? UIWindowScene else { return }
+		ExternalDisplayManager.shared.sceneDidConnect(windowScene)
+	}
+
+	func sceneWillEnterForeground(_ scene: UIScene) {
+		// Some receivers hand the scene over late; the manager ignores repeat calls.
+		guard let windowScene = scene as? UIWindowScene else { return }
+		ExternalDisplayManager.shared.sceneDidConnect(windowScene)
+	}
+
+	func sceneDidBecomeActive(_ scene: UIScene) {
 		guard let windowScene = scene as? UIWindowScene else { return }
 		ExternalDisplayManager.shared.sceneDidConnect(windowScene)
 	}

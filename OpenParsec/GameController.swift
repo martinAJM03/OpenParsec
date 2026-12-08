@@ -36,6 +36,14 @@ class GamepadController {
 
     }
 
+    /// Picks up controllers and mice that are already on, e.g. when the picture moves to the TV
+    /// and the phone screen no longer shows the stream. Safe to call many times.
+    func rescan() {
+        GCController.startWirelessControllerDiscovery {}
+        registerControllerHandler()
+        registerMouseHandler()
+    }
+
     func registerControllerHandler() {
 		for controller in GCController.controllers() {
 			if !controllers.contains(controller) {
