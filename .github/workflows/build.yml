@@ -17,7 +17,9 @@ concurrency:
 jobs:
   build:
     name: Build using xcodebuild command
-    runs-on: macos-latest
+    # Intel image: the arm64 runners (macos-latest/macos-26) often queue for a long time.
+    # The archive targets arm64 iOS, so the host architecture does not matter.
+    runs-on: macos-15-intel
     env:
       scheme: OpenParsec
       archive_path: archive
