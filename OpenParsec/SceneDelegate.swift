@@ -18,8 +18,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 		    window.tintColor = UIColor(named: "AccentColor")
 		    self.window = window
 		    window.makeKeyAndVisible()
-		    // Help line: it says if iOS gave the TV screen to the app.
-		    AirPlayStatusBadge.shared.install(in: window)
 		    // Ask for the AirPlay screen after the first frame, so a fault here cannot
 		    // stop the app from opening. RPCS3 registers an accessory for it on iOS 27.
 		    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
