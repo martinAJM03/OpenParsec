@@ -218,10 +218,7 @@ final class ExternalDisplayManager {
 	}
 
 	private func updateCursor() {
-		guard let cursor = tvCursor, let size = displaySize, let controller = streamController else {
-			cursorTimer == nil ? () : ()
-			return
-		}
+		guard let cursor = tvCursor, let size = displaySize, let controller = streamController else { return }
 		let info = CParsec.mouseInfo
 		guard !info.cursorHidden, let image = info.cursorImg else {
 			cursor.isHidden = true
