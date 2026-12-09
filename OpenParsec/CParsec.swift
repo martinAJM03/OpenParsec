@@ -256,22 +256,38 @@ class CParsec {
 		parsecImpl.sendMouseClickMessage(button, pressed)
 	}
 
+	// The host takes whole points. Keep the leftover part of a move and add it to the
+	// next one, so a slow drag gives many small steps and not a few big jumps.
+	private static var tvRestX = 0.0
+	private static var tvRestY = 0.0
+
 	static func sendMouseDelta(_ dx: Int32, _ dy: Int32) {
 		// On the TV the picture is much wider than the phone, so the same finger
 		// movement must move the pointer further to feel right.
 		guard ExternalDisplayManager.shared.isActive, !parsecImpl.mouseInfo.mousePositionRelative else {
+			tvRestX = 0
+			tvRestY = 0
 			parsecImpl.sendMouseDelta(dx, dy)
 			return
 		}
 		let phoneWidth = UIScreen.main.bounds.width
 		let pictureWidth = CGFloat(clientWidth)
 		guard phoneWidth > 0, pictureWidth > phoneWidth else {
+			tvRestX = 0
+			tvRestY = 0
 			parsecImpl.sendMouseDelta(dx, dy)
 			return
 		}
-		let scale = Double(pictureWidth / phoneWidth)
-		let sx = Int32(max(-20000, min(20000, (Double(dx) * scale).rounded())))
-		let sy = Int32(max(-20000, min(20000, (Double(dy) * scale).rounded())))
+		// A small, slow move needs the least travel: a micro adjustment must not jump.
+		let distance = (Double(dx) * Double(dx) + Double(dy) * Double(dy)).squareRoot()
+		let gain = min(1.0, 0.25 + 0.75 * min(1.0, distance / 12.0))
+		let scale = Double(pictureWidth / phoneWidth) * gain
+		let fx = Double(dx) * scale + tvRestX
+		let fy = Double(dy) * scale + tvRestY
+		let sx = Int32(max(-20000, min(20000, fx)))
+		let sy = Int32(max(-20000, min(20000, fy)))
+		tvRestX = fx - Double(sx)
+		tvRestY = fy - Double(sy)
 		guard sx != 0 || sy != 0 else { return }
 		parsecImpl.sendMouseDelta(sx, sy)
 	}
