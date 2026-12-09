@@ -26,6 +26,7 @@ jobs:
     outputs:
       scheme: ${{ steps.scheme.outputs.scheme }}
       archive_path: ${{ env.archive_path }}
+      version: ${{ steps.version.outputs.value }}
 
     steps:
       - name: Select Xcode
@@ -62,6 +63,11 @@ jobs:
           file_to_build=`ls -A | grep -i \\.xcworkspace\$ || ls -A | grep -i \\.xcodeproj\$`
           file_to_build=`echo $file_to_build | awk '{$1=$1;print}'`
           echo "file_to_build=$file_to_build" >> $GITHUB_OUTPUT
+      - name: Set version
+        id: version
+        run: |
+          value=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' OpenParsec/Info.plist)
+          echo "value=$value" >> $GITHUB_OUTPUT
       - name: Set Build Number
         run: /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" OpenParsec/Info.plist
       - name: Archive
@@ -87,6 +93,7 @@ jobs:
       archive_path: ${{ needs.build.outputs.archive_path }}
     outputs:
       artifact: ${{ env.scheme }}.ipa
+      version: ${{ needs.build.outputs.version }}
 
     steps:
       - name: Download a Build Artifact
@@ -161,10 +168,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION=$(python3 -c "import plistlib; print(plistlib.load(open('OpenParsec/Info.plist','rb'))['CFBundleShortVersionString'])")
+          VERSION="${{ needs.package.outputs.version }}"
           echo "Version $VERSION"
-          gh release view "v$VERSION" > /dev/null 2>&1 && echo "Release v$VERSION already exists" && exit 0
-          gh release create "v$VERSION" "${VERSION}" \
-            --title "OpenParsec $VERSION" \
-            --notes "OpenParsec $VERSION. Download OpenParsec.ipa and install it with AltStore, Sideloadly or TrollStore." \
-            --target "${{ github.sha }}" || true
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "Release v$VERSION already exists"
+          else
+            gh release create "v$VERSION" "${{ needs.package.outputs.artifact }}" \
+              --title "OpenParsec $VERSION" \
+              --notes "OpenParsec $VERSION. Download OpenParsec.ipa and install it with AltStore, Sideloadly or TrollStore."
+          fi
