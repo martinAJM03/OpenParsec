@@ -17,9 +17,9 @@ concurrency:
 jobs:
   build:
     name: Build using xcodebuild command
-    # Intel image: the arm64 runners (macos-latest/macos-26) often queue for a long time.
-    # The archive targets arm64 iOS, so the host architecture does not matter.
-    runs-on: macos-15-intel
+    # macOS 26 carries Xcode 27. The iOS 27 SDK is needed for the AirPlay scene
+    # accessory, which is the only way to take the TV screen from iOS 27 on.
+    runs-on: macos-26
     env:
       scheme: OpenParsec
       archive_path: archive
@@ -28,9 +28,22 @@ jobs:
       archive_path: ${{ env.archive_path }}
 
     steps:
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: "26.2"
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_27.0.app ]
+          then
+            XC=/Applications/Xcode_27.0.app
+          else
+            XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+            if [ -z "$XC" ]
+            then
+              XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+            fi
+          fi
+          sudo xcode-select -s "$XC"
+          echo "Using $XC"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iOS" || true
       - name: Checkout
         uses: actions/checkout@v3
         with:

@@ -18,6 +18,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 		    window.tintColor = UIColor(named: "AccentColor")
 		    self.window = window
 		    window.makeKeyAndVisible()
+		    // Ask for the AirPlay display from the main view controller, like RPCS3 does.
+		    if let root = window.rootViewController {
+			    ExternalDisplayManager.shared.registerAccessory(from: root)
+		    }
 		}
 	}
 
