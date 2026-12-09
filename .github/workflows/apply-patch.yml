@@ -1,0 +1,31 @@
+name: Apply patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-patch
+  cancel-in-progress: true
+
+jobs:
+  apply:
+    name: Apply the patch to the branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: freebuff/70e492650297524280f5eaae
+          fetch-depth: 0
+      - name: Apply and push
+        run: |
+          set -e
+          git config user.name "OpenParsec Bot"
+          git config user.email "noreply@codebuff.com"
+          cat .ci/airplay.patch .ci/p2.patch .ci/p3.patch > /tmp/all.patch
+          git am --3way --whitespace=nowarn /tmp/all.patch
+          git log --oneline -2
+          git push origin HEAD:freebuff/70e492650297524280f5eaae
