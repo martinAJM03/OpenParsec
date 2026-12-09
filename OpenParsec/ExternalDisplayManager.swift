@@ -24,6 +24,10 @@ final class ExternalDisplayManager {
 	/// The object that took the registration; it must stay alive too.
 	private var accessoryRegistrar: AnyObject?
 
+	/// The cursor drawn over the TV picture. The stream carries no cursor of its own.
+	private var tvCursor: UIImageView?
+	private var cursorTimer: Timer?
+
 	var isActive: Bool { window != nil }
 
 	private init() {}
@@ -137,6 +141,7 @@ final class ExternalDisplayManager {
 		guard window?.windowScene === windowScene else { return }
 		NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: windowScene)
 		streamController?.showOnDevice()
+		stopCursor()
 		window?.isHidden = true
 		window = nil
 		displaySize = nil
@@ -154,6 +159,7 @@ final class ExternalDisplayManager {
 		controller.showOnDevice()
 		streamController = nil
 		rootController?.setStreaming(false)
+		stopCursor()
 	}
 
 	private var rootController: ExternalDisplayViewController? {
@@ -163,14 +169,79 @@ final class ExternalDisplayManager {
 	private func placeStream() {
 		guard let root = rootController, let size = displaySize else {
 			streamController?.showOnDevice()
+			stopCursor()
 			return
 		}
 		guard let controller = streamController else {
 			root.setStreaming(false)
+			stopCursor()
 			return
 		}
 		controller.showOnExternalDisplay(in: root.view, size: size, scale: displayScale)
 		root.setStreaming(true)
+		startCursor(in: root.view)
+	}
+
+	// MARK: - Cursor on the TV
+
+	/// The stream has no pointer of its own, so the app draws one over the picture.
+	private func startCursor(in host: UIView) {
+		let cursor: UIImageView
+		if let existing = tvCursor {
+			cursor = existing
+		} else {
+			let fresh = UIImageView()
+			fresh.isUserInteractionEnabled = false
+			fresh.isHidden = true
+			host.addSubview(fresh)
+			tvCursor = fresh
+			cursor = fresh
+		}
+		if cursor.superview !== host {
+			cursor.removeFromSuperview()
+			host.addSubview(cursor)
+		}
+		host.bringSubviewToFront(cursor)
+		if cursorTimer == nil {
+			let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.updateCursor() }
+			RunLoop.main.add(timer, forMode: .common)
+			cursorTimer = timer
+		}
+		updateCursor()
+	}
+
+	private func stopCursor() {
+		cursorTimer?.invalidate()
+		cursorTimer = nil
+		tvCursor?.removeFromSuperview()
+		tvCursor = nil
+	}
+
+	private func updateCursor() {
+		guard let cursor = tvCursor, let size = displaySize, let controller = streamController else {
+			cursorTimer == nil ? () : ()
+			return
+		}
+		let info = CParsec.mouseInfo
+		guard !info.cursorHidden, let image = info.cursorImg else {
+			cursor.isHidden = true
+			return
+		}
+		// The host sends the pointer as a small picture. Scale it to the TV picture size.
+		let hostWidth = max(1, CGFloat(CParsec.hostWidth))
+		let pictureScale = size.width / hostWidth
+		let factor = max(0.05, CGFloat(SettingsHandler.cursorScale) * pictureScale)
+		if cursor.image?.cgImage !== image {
+			cursor.image = UIImage(cgImage: image)
+		}
+		let width = CGFloat(info.cursorWidth) * factor
+		let height = CGFloat(info.cursorHeight) * factor
+		let hotX = CGFloat(info.cursorHotX) * factor
+		let hotY = CGFloat(info.cursorHotY) * factor
+		// The render view fills the TV, so its coordinate space is the TV's space.
+		let spot = controller.cursorContentPos
+		cursor.frame = CGRect(x: spot.x - hotX, y: spot.y - hotY, width: width, height: height)
+		cursor.isHidden = false
 	}
 }
 
