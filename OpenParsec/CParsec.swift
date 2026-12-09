@@ -2,6 +2,7 @@ import ParsecSDK
 import SwiftUI
 import CoreGraphics
 import GLKit
+import UIKit
 
 enum ParsecResolution: String, CaseIterable, Hashable {
 	case host = "Host Resolution"
@@ -256,7 +257,23 @@ class CParsec {
 	}
 
 	static func sendMouseDelta(_ dx: Int32, _ dy: Int32) {
-		parsecImpl.sendMouseDelta(dx, dy)
+		// On the TV the picture is much wider than the phone, so the same finger
+		// movement must move the pointer further to feel right.
+		guard ExternalDisplayManager.shared.isActive, !parsecImpl.mouseInfo.mousePositionRelative else {
+			parsecImpl.sendMouseDelta(dx, dy)
+			return
+		}
+		let phoneWidth = UIScreen.main.bounds.width
+		let pictureWidth = CGFloat(clientWidth)
+		guard phoneWidth > 0, pictureWidth > phoneWidth else {
+			parsecImpl.sendMouseDelta(dx, dy)
+			return
+		}
+		let scale = Double(pictureWidth / phoneWidth)
+		let sx = Int32(max(-20000, min(20000, (Double(dx) * scale).rounded())))
+		let sy = Int32(max(-20000, min(20000, (Double(dy) * scale).rounded())))
+		guard sx != 0 || sy != 0 else { return }
+		parsecImpl.sendMouseDelta(sx, sy)
 	}
 
 	static func sendMousePosition(_ x: Int32, _ y: Int32) {

@@ -203,7 +203,7 @@ final class ExternalDisplayManager {
 		}
 		host.bringSubviewToFront(cursor)
 		if cursorTimer == nil {
-			let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.updateCursor() }
+			let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.updateCursor() }
 			RunLoop.main.add(timer, forMode: .common)
 			cursorTimer = timer
 		}
@@ -218,7 +218,7 @@ final class ExternalDisplayManager {
 	}
 
 	private func updateCursor() {
-		guard let cursor = tvCursor, let size = displaySize, let controller = streamController else { return }
+		guard let cursor = tvCursor, let size = displaySize, streamController != nil else { return }
 		let info = CParsec.mouseInfo
 		guard !info.cursorHidden, let image = info.cursorImg else {
 			cursor.isHidden = true
@@ -227,7 +227,7 @@ final class ExternalDisplayManager {
 		// The host sends the pointer as a small picture. Scale it to the TV picture size.
 		let hostWidth = max(1, CGFloat(CParsec.hostWidth))
 		let pictureScale = size.width / hostWidth
-		let factor = max(0.05, CGFloat(SettingsHandler.cursorScale) * pictureScale)
+		let factor = max(0.05, pictureScale * max(1, CGFloat(SettingsHandler.cursorScale)))
 		if cursor.image?.cgImage !== image {
 			cursor.image = UIImage(cgImage: image)
 		}
@@ -235,8 +235,9 @@ final class ExternalDisplayManager {
 		let height = CGFloat(info.cursorHeight) * factor
 		let hotX = CGFloat(info.cursorHotX) * factor
 		let hotY = CGFloat(info.cursorHotY) * factor
-		// The render view fills the TV, so its coordinate space is the TV's space.
-		let spot = controller.cursorContentPos
+		// Follow the position the host client keeps for the pointer, in TV points. The
+		// trackpad in TV mode sends movement only, so the controller's own position is stale.
+		let spot = CGPoint(x: CGFloat(info.mouseX), y: CGFloat(info.mouseY))
 		cursor.frame = CGRect(x: spot.x - hotX, y: spot.y - hotY, width: width, height: height)
 		cursor.isHidden = false
 	}
