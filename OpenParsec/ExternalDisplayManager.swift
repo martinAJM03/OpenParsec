@@ -19,8 +19,10 @@ final class ExternalDisplayManager {
 	private(set) var displaySize: CGSize?
 	private(set) var displayScale: CGFloat = 1
 
-	/// Keeps the scene accessory registration alive while the app runs.
+	/// Keeps the scene accessory live while the app runs.
 	private var accessoryRegistration: AnyObject?
+	/// The object that took the registration; it must stay alive too.
+	private var accessoryRegistrar: AnyObject?
 
 	var isActive: Bool { window != nil }
 
@@ -37,23 +39,61 @@ final class ExternalDisplayManager {
 	func registerAccessory(from viewController: UIViewController) {
 		guard accessoryRegistration == nil else { return }
 		guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 else { return }
-		guard let accessoryClass = NSClassFromString("UISceneAccessory") else { return }
+		guard let accessoryClass: AnyClass = NSClassFromString("UISceneAccessory") else { return }
 
 		let makeSelector = NSSelectorFromString("externalNonInteractiveSceneAccessoryWithConfiguration:")
 		let registerSelector = NSSelectorFromString("registerSceneAccessory:")
-		let classObject = accessoryClass as AnyObject
-		let controller = viewController as AnyObject
-		guard classObject.responds(to: makeSelector), controller.responds(to: registerSelector) else { return }
+		// Both calls use their exact C signatures. A guessed signature can stop the app.
+		typealias MakeAccessory = @convention(c) (AnyObject, Selector, AnyObject) -> AnyObject?
+		typealias RegisterAccessory = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+
+		guard let makeMethod = class_getClassMethod(accessoryClass, makeSelector) else {
+			appNote("[airplay] no accessory factory")
+			return
+		}
 
 		// The typed role needs iOS 16; the app supports iOS 15, so use its string value.
 		let role = UISceneSession.Role(rawValue: "UIWindowSceneSessionRoleExternalDisplayNonInteractive")
 		let configuration = UISceneConfiguration(name: "External Display", sessionRole: role)
 		configuration.delegateClass = ExternalDisplaySceneDelegate.self
 
-		guard let accessory = classObject.perform(makeSelector, with: configuration)?.takeUnretainedValue() else { return }
-		guard let registration = controller.perform(registerSelector, with: [accessory])?.takeUnretainedValue() else { return }
-		accessoryRegistration = registration
-		appNote("[airplay] scene accessory registered")
+		let make = unsafeBitCast(method_getImplementation(makeMethod), to: MakeAccessory.self)
+		guard let accessory = make(accessoryClass as AnyObject, makeSelector, configuration) else {
+			appNote("[airplay] accessory is nil")
+			return
+		}
+
+		// The registrar lives on the scene; take the first object that accepts it.
+		var candidates: [AnyObject] = []
+		if let scene = viewController.viewIfLoaded?.window?.windowScene {
+			if let registrar = objectValue(of: scene, named: "sceneAccessoryRegistrar") {
+				candidates.append(registrar)
+			}
+			candidates.append(scene)
+			candidates.append(scene.session)
+		}
+		candidates.append(viewController)
+
+		for candidate in candidates {
+			guard (candidate as? NSObject)?.responds(to: registerSelector) == true,
+				  let method = class_getInstanceMethod(object_getClass(candidate), registerSelector) else { continue }
+			let register = unsafeBitCast(method_getImplementation(method), to: RegisterAccessory.self)
+			register(candidate, registerSelector, accessory)
+			accessoryRegistration = accessory
+			accessoryRegistrar = candidate
+			appNote("[airplay] scene accessory registered with \(type(of: candidate))")
+			return
+		}
+		appNote("[airplay] no object took the scene accessory")
+	}
+
+	/// Reads an object value by selector name, with an exact signature.
+	private func objectValue(of object: AnyObject, named name: String) -> AnyObject? {
+		let selector = NSSelectorFromString(name)
+		guard (object as? NSObject)?.responds(to: selector) == true,
+			  let method = class_getInstanceMethod(object_getClass(object), selector) else { return nil }
+		typealias Getter = @convention(c) (AnyObject, Selector) -> AnyObject?
+		return unsafeBitCast(method_getImplementation(method), to: Getter.self)(object, selector)
 	}
 
 	func sceneDidConnect(_ windowScene: UIWindowScene) {
@@ -210,5 +250,50 @@ final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
 	func sceneDidDisconnect(_ scene: UIScene) {
 		guard let windowScene = scene as? UIWindowScene else { return }
 		ExternalDisplayManager.shared.sceneDidDisconnect(windowScene)
+	}
+}
+
+/// Help line on the phone. It says if iOS gave the AirPlay screen to this app, so a
+/// failed handoff can be read off the phone screen instead of a log.
+final class AirPlayStatusBadge {
+	static let shared = AirPlayStatusBadge()
+
+	private var label: UILabel?
+	private var timer: Timer?
+
+	private init() {}
+
+	func install(in window: UIWindow) {
+		guard label == nil else { return }
+		let text = UILabel()
+		text.font = .systemFont(ofSize: 11, weight: .medium)
+		text.textColor = UIColor.white.withAlphaComponent(0.85)
+		text.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+		text.textAlignment = .center
+		text.numberOfLines = 2
+		text.isUserInteractionEnabled = false
+		text.clipsToBounds = true
+		text.layer.cornerRadius = 11
+		text.translatesAutoresizingMaskIntoConstraints = false
+		window.addSubview(text)
+		NSLayoutConstraint.activate([
+			text.centerXAnchor.constraint(equalTo: window.centerXAnchor),
+			text.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 4),
+			text.widthAnchor.constraint(lessThanOrEqualTo: window.widthAnchor, constant: -24),
+		])
+		label = text
+		update()
+		timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.update() }
+	}
+
+	@objc private func update() {
+		guard let label = label else { return }
+		let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+		let external = scenes.filter { $0.session.role.rawValue.lowercased().contains("external") }
+		if let size = ExternalDisplayManager.shared.displaySize {
+			label.text = " AirPlay screen \(Int(size.width))x\(Int(size.height)) "
+		} else {
+			label.text = " AirPlay: no TV screen · iOS \(UIDevice.current.systemVersion) · scenes \(scenes.count), tv \(external.count) "
+		}
 	}
 }
