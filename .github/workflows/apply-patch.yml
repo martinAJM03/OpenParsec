@@ -1,6 +1,7 @@
 name: Apply patch
 
 on:
+  push:
   workflow_dispatch:
 
 permissions:
@@ -8,7 +9,7 @@ permissions:
 
 concurrency:
   group: apply-patch
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   apply:
@@ -18,14 +19,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: freebuff/70e492650297524280f5eaae
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
       - name: Apply and push
         run: |
           set -e
+          if [ ! -f .ci/p3.patch ]; then
+            echo "No patch to apply on this commit. Done."
+            exit 0
+          fi
           git config user.name "OpenParsec Bot"
           git config user.email "noreply@codebuff.com"
           cat .ci/airplay.patch .ci/p2.patch .ci/p3.patch > /tmp/all.patch
           git am --3way --whitespace=nowarn /tmp/all.patch
-          git log --oneline -2
-          git push origin HEAD:freebuff/70e492650297524280f5eaae
+          git log --oneline -3
+          git push origin HEAD:refs/heads/${{ github.ref_name }}
