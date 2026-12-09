@@ -19,39 +19,41 @@ final class ExternalDisplayManager {
 	private(set) var displaySize: CGSize?
 	private(set) var displayScale: CGFloat = 1
 
-	var isActive: Bool { window != nil }
+	/// Keeps the scene accessory registration alive while the app runs.
+	private var accessoryRegistration: AnyObject?
 
-	#if compiler(>=6.4)
-	@available(iOS 27.0, *)
-	private var accessoryRegistration: [UISceneAccessoryRegistration]?
-	#endif
+	var isActive: Bool { window != nil }
 
 	private init() {}
 
 	/// Tells the system that this app wants the AirPlay display, the way RPCS3 does it.
 	///
-	/// Up to iOS 26 the role in Info.plist was enough. From iOS 27 an app that builds
-	/// with the iOS 27 SDK only gets the display after it registers a scene accessory.
+	/// Up to iOS 26 the role in Info.plist was enough. From iOS 27 an app gets the
+	/// display only after it registers a scene accessory, so this asks for one.
+	///
+	/// The call goes through the Objective-C runtime on purpose: the Xcode on the
+	/// build machines has no iOS 27 SDK, so the typed API is not there to compile.
+	/// On iOS 26 and earlier the class does not exist and this does nothing.
 	func registerAccessory(from viewController: UIViewController) {
-		#if compiler(>=6.4)
-		if #available(iOS 27.0, *) {
-			registerAccessoryOnIOS27(from: viewController)
-		}
-		#endif
-	}
-
-	#if compiler(>=6.4)
-	@available(iOS 27.0, *)
-	private func registerAccessoryOnIOS27(from viewController: UIViewController) {
 		guard accessoryRegistration == nil else { return }
+		guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 else { return }
+		guard let accessoryClass = NSClassFromString("UISceneAccessory") else { return }
+
+		let makeSelector = NSSelectorFromString("externalNonInteractiveSceneAccessoryWithConfiguration:")
+		let registerSelector = NSSelectorFromString("registerSceneAccessory:")
+		let classObject = accessoryClass as AnyObject
+		let controller = viewController as AnyObject
+		guard classObject.responds(to: makeSelector), controller.responds(to: registerSelector) else { return }
+
 		let configuration = UISceneConfiguration(name: "External Display",
 											 sessionRole: .windowExternalDisplayNonInteractive)
 		configuration.delegateClass = ExternalDisplaySceneDelegate.self
-		let accessory = UISceneAccessory.externalNonInteractive(sceneConfiguration: configuration)
-		accessoryRegistration = viewController.registerSceneAccessory([accessory])
+
+		guard let accessory = classObject.perform(makeSelector, with: configuration)?.takeUnretainedValue() else { return }
+		guard let registration = controller.perform(registerSelector, with: [accessory])?.takeUnretainedValue() else { return }
+		accessoryRegistration = registration
 		appNote("[airplay] scene accessory registered")
 	}
-	#endif
 
 	func sceneDidConnect(_ windowScene: UIWindowScene) {
 		// Called again on foreground and activation; only build the window once.

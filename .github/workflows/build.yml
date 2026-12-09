@@ -17,9 +17,9 @@ concurrency:
 jobs:
   build:
     name: Build using xcodebuild command
-    # macOS 26 carries Xcode 27. The iOS 27 SDK is needed for the AirPlay scene
-    # accessory, which is the only way to take the TV screen from iOS 27 on.
-    runs-on: macos-26
+    # Intel image: the arm64 images sit in the queue for a long time, and every
+    # Xcode here can build the arm64 iOS archive.
+    runs-on: macos-15-intel
     env:
       scheme: OpenParsec
       archive_path: archive
@@ -30,16 +30,7 @@ jobs:
     steps:
       - name: Select Xcode
         run: |
-          if [ -d /Applications/Xcode_27.0.app ]
-          then
-            XC=/Applications/Xcode_27.0.app
-          else
-            XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-            if [ -z "$XC" ]
-            then
-              XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-            fi
-          fi
+          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
           sudo xcode-select -s "$XC"
           echo "Using $XC"
           xcodebuild -version
