@@ -157,3 +157,14 @@ jobs:
           files: |
             ${{ needs.package.outputs.artifact }}
             altstore.json
+      - name: Versioned release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(python3 -c "import plistlib; print(plistlib.load(open('OpenParsec/Info.plist','rb'))['CFBundleShortVersionString'])")
+          echo "Version $VERSION"
+          gh release view "v$VERSION" > /dev/null 2>&1 && echo "Release v$VERSION already exists" && exit 0
+          gh release create "v$VERSION" "${VERSION}" \
+            --title "OpenParsec $VERSION" \
+            --notes "OpenParsec $VERSION. Download OpenParsec.ipa and install it with AltStore, Sideloadly or TrollStore." \
+            --target "${{ github.sha }}" || true
