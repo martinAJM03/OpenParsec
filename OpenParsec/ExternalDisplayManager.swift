@@ -45,8 +45,9 @@ final class ExternalDisplayManager {
 		let controller = viewController as AnyObject
 		guard classObject.responds(to: makeSelector), controller.responds(to: registerSelector) else { return }
 
-		let configuration = UISceneConfiguration(name: "External Display",
-											 sessionRole: .windowExternalDisplayNonInteractive)
+		// The typed role needs iOS 16; the app supports iOS 15, so use its string value.
+		let role = UISceneSession.Role(rawValue: "UIWindowSceneSessionRoleExternalDisplayNonInteractive")
+		let configuration = UISceneConfiguration(name: "External Display", sessionRole: role)
 		configuration.delegateClass = ExternalDisplaySceneDelegate.self
 
 		guard let accessory = classObject.perform(makeSelector, with: configuration)?.takeUnretainedValue() else { return }
