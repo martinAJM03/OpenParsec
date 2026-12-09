@@ -115,3 +115,20 @@ index 75d0483..d0f2973 100644
  	func sceneDidConnect(_ windowScene: UIWindowScene) {
  		// Called again on foreground and activation; only build the window once.
  		if window?.windowScene === windowScene {
+diff --git a/OpenParsec/SceneDelegate.swift b/OpenParsec/SceneDelegate.swift
+index 0f9e6c0..431b753 100644
+--- a/OpenParsec/SceneDelegate.swift
++++ b/OpenParsec/SceneDelegate.swift
+@@ -18,6 +18,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+ 		    window.tintColor = UIColor(named: "AccentColor")
+ 		    self.window = window
+ 		    window.makeKeyAndVisible()
++		    // Ask for the AirPlay display from the main view controller, like RPCS3 does.
++		    if let root = window.rootViewController {
++			    ExternalDisplayManager.shared.registerAccessory(from: root)
++		    }
+ 		}
+ 	}
+ 
+-- 
+2.43.0
